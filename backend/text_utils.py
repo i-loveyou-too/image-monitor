@@ -2,6 +2,10 @@ import re
 
 WHITESPACE_RE = re.compile(r"\s+")
 NON_DIGIT_RE = re.compile(r"[^0-9]")
+PHONE_RE = re.compile(
+    r"(\(?0\d{1,2}\)?[-\s]?\d{3,4}[-\s]?\d{4}|\(?1[5-8]\d{2}\)?[-\s]?\d{4})"
+)
+EDGE_SEPARATORS_RE = re.compile(r"^[\s,./\-_:;|()[\]{}<>]+|[\s,./\-_:;|()[\]{}<>]+$")
 
 
 def clean_text(value) -> str | None:
@@ -29,3 +33,15 @@ def parse_price(value) -> int | None:
         return int(digits)
     except ValueError:
         return None
+
+
+def remove_phone_number(value) -> tuple[str | None, str | None]:
+    text = clean_text(value)
+    if not text:
+        return None, None
+    match = PHONE_RE.search(text)
+    removed = match.group(0) if match else None
+    if match:
+        text = text[: match.start()] + text[match.end() :]
+    text = clean_text(EDGE_SEPARATORS_RE.sub("", text))
+    return text, removed

@@ -1,9 +1,15 @@
 from adapters.auction import AuctionAdapter
 from adapters.cjonstyle import CjOnstyleAdapter
+from adapters.cokington import CokingtonAdapter
+from adapters.croket import CroketAdapter
 from adapters.elevenst import ElevenStAdapter
 from adapters.generic import GenericAdapter
 from adapters.gsshop import GsShopAdapter
+from adapters.hnsmall import HnsmallAdapter
+from adapters.lfmall import LfmallAdapter
+from adapters.shoppingntmall import ShoppingntmallAdapter
 from adapters.smartstore import SmartstoreAdapter
+from adapters.ssg import SsgAdapter
 
 # 전용 어댑터를 추가하면 이 리스트 맨 앞쪽에 등록 (구체적인 것부터 먼저 매칭되도록).
 # 예: ADAPTERS = [SmartstoreAdapter(), CoupangAdapter(), GenericAdapter()]
@@ -13,6 +19,12 @@ ADAPTERS = [
     CjOnstyleAdapter(),
     AuctionAdapter(),
     SmartstoreAdapter(),
+    SsgAdapter(),
+    HnsmallAdapter(),
+    CroketAdapter(),
+    CokingtonAdapter(),
+    ShoppingntmallAdapter(),
+    LfmallAdapter(),
     GenericAdapter(),
 ]
 

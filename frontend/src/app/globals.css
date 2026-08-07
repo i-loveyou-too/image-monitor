@@ -1,0 +1,91 @@
+@import "tailwindcss";
+
+/* Design tokens — see /DESIGN.md §2 (Color), §3 (Typography), §5 (Spacing/Radius), §6 (Shadow) */
+:root {
+  --color-canvas: #ffffff;
+  --color-canvas-subtle: #fafafb;
+  --color-surface: #f2f4f6;
+  --color-foreground: #191f28;
+  --color-body: #4e5968;
+  --color-muted: #8b95a1;
+  --color-border: #e5e8eb;
+
+  --color-cta-bg: #111318;
+  --color-cta-fg: #ffffff;
+
+  --color-success: #0a8f5b;
+  --color-success-bg: #eaf7f1;
+  --color-warning: #a15c00;
+  --color-warning-bg: #fbf1e2;
+  --color-danger: #e42939;
+  --color-danger-bg: #fdecee;
+  --color-info: #3182f6;
+  --color-info-bg: #e8f3ff;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --shadow-overlay: 0 8px 24px rgba(17, 19, 24, 0.12);
+
+  --font-sans: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
+    "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@theme inline {
+  --color-canvas: var(--color-canvas);
+  --color-canvas-subtle: var(--color-canvas-subtle);
+  --color-surface: var(--color-surface);
+  --color-foreground: var(--color-foreground);
+  --color-body: var(--color-body);
+  --color-muted: var(--color-muted);
+  --color-border: var(--color-border);
+  --color-cta-bg: var(--color-cta-bg);
+  --color-cta-fg: var(--color-cta-fg);
+  --color-success: var(--color-success);
+  --color-success-bg: var(--color-success-bg);
+  --color-warning: var(--color-warning);
+  --color-warning-bg: var(--color-warning-bg);
+  --color-danger: var(--color-danger);
+  --color-danger-bg: var(--color-danger-bg);
+  --color-info: var(--color-info);
+  --color-info-bg: var(--color-info-bg);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --shadow-overlay: var(--shadow-overlay);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-foreground);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-info);
+  outline-offset: 2px;
+}
+
+/* DESIGN.md §15 Motion — functional-only transitions used by Modal/Drawer. */
+@keyframes modal-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes drawer-slide {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@keyframes skeleton-shimmer {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}

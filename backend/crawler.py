@@ -52,6 +52,7 @@ def run_crawl(db: Session, seller: models.Seller) -> models.CrawlJob:
         artifacts = adapter.crawl(seller.product_url, artifact_dir=tmp_dir)
 
         job.final_page_url = artifacts.final_page_url
+        _attach_artifact_metadata(job, artifacts, main_count=0, detail_count=0)
 
         # An adapter can set artifacts.status_reason when it already knows
         # precisely why it's blocked (e.g. a Cloudflare challenge that never
@@ -82,6 +83,7 @@ def run_crawl(db: Session, seller: models.Seller) -> models.CrawlJob:
             job.status = "blocked"
             job.status_reason = blocked_reason
             job.finished_at = datetime.utcnow()
+            _attach_artifact_metadata(job, artifacts, main_count=0, detail_count=0)
             write_metadata_json(job_dir, seller=seller, job=job)
             db.commit()
             db.refresh(job)
@@ -135,6 +137,10 @@ def run_crawl(db: Session, seller: models.Seller) -> models.CrawlJob:
                 continue
 
         job.finished_at = datetime.utcnow()
+        main_count = role_counters.get("main", 0)
+        detail_count = role_counters.get("detail", 0)
+        _attach_artifact_metadata(job, artifacts, main_count=main_count, detail_count=detail_count)
+
         if saved_count > 0:
             job.status = "success"
             job.status_reason = f"saved_valid_images:{saved_count}"
@@ -236,3 +242,12 @@ def _looks_like_non_product_image(url: str) -> bool:
         "1x1",
     ]
     return any(token in lowered for token in blocked_tokens)
+
+
+def _attach_artifact_metadata(job, artifacts, *, main_count: int, detail_count: int) -> None:
+    job.page_title = artifacts.page_title
+    job.detected_at = (artifacts.debug or {}).get("detected_at")
+    challenge = (artifacts.debug or {}).get("challenge") or {}
+    job.challenge_token = challenge.get("token") if isinstance(challenge, dict) else None
+    job.main_count = main_count
+    job.detail_count = detail_count

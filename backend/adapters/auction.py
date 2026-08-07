@@ -1,4 +1,5 @@
 import time
+from datetime import datetime
 from urllib.parse import urlparse
 
 from adapters.base import CrawlArtifacts, ImageCandidate, PlatformAdapter
@@ -8,7 +9,18 @@ from text_utils import clean_text, parse_price
 CLOUDFLARE_WAIT_SECONDS = 30
 REDIRECT_WAIT_SECONDS = 15
 OVERALL_BUDGET_SECONDS = 60
-CHALLENGE_TITLE_TOKENS = ["just a moment", "잠시만 기다리십시오", "잠시만 기다려", "please wait"]
+AUCTION_CLOUDFLARE_REASON = "auction_cloudflare_challenge"
+CHALLENGE_TOKENS = [
+    "just a moment",
+    "please wait",
+    "잠시만 기다리십시오",
+    "잠시만 기다려",
+    "원활한 서비스 이용을 위한 간단한 확인 안내",
+    "사람인지 확인하십시오",
+    "봇(bot)이란",
+    "cloudflare",
+    "cf-turnstile",
+]
 
 # Assets served alongside the real product image from the same seller CDN but
 # that are generic template UI (shipping-cost caution banner, AS-policy
@@ -39,12 +51,21 @@ class AuctionAdapter(PlatformAdapter):
 
             redirect_deadline = time.time() + REDIRECT_WAIT_SECONDS
             while time.time() < redirect_deadline:
+                challenge = self._detect_challenge(driver)
+                if challenge:
+                    actions.append("cloudflare_challenge_detected")
+                    return self._blocked_artifacts(driver, artifact_dir, actions, challenge)
                 if (urlparse(driver.current_url).hostname or "") != "link.auction.co.kr":
                     actions.append("redirected_to_product_url")
                     break
                 time.sleep(0.5)
 
-            resolved, failure_reason = self._wait_for_challenge_clear(driver, actions)
+            challenge = self._detect_challenge(driver)
+            if challenge:
+                actions.append("cloudflare_challenge_detected")
+                return self._blocked_artifacts(driver, artifact_dir, actions, challenge)
+
+            resolved, failure_reason = self._wait_for_product_ready(driver, actions)
             final_url = driver.current_url
             page_title = driver.title
 
@@ -61,6 +82,20 @@ class AuctionAdapter(PlatformAdapter):
                     debug={"actions": actions},
                 )
 
+            ld_product = self._extract_json_ld_product(driver)
+            main_image = self._main_image_from_ld(ld_product)
+            if not self._success_prerequisites_met(driver, main_image):
+                screenshot_path = self._screenshot(driver, artifact_dir)
+                return CrawlArtifacts(
+                    final_page_url=driver.current_url,
+                    page_title=driver.title,
+                    page_content=driver.page_source,
+                    screenshot_path=screenshot_path,
+                    images=[],
+                    platform="auction",
+                    debug={"actions": actions, "failure_reason": "auction_product_dom_not_confirmed"},
+                )
+
             self._click_if_present(
                 driver, ["#itemInfo_tab"], "clicked_product_detail_tab", actions
             )
@@ -73,7 +108,6 @@ class AuctionAdapter(PlatformAdapter):
             # own without needing an expand click, so this is a no-op skip.
             actions.append("skipped_clicked_expand_button")
 
-            ld_product = self._extract_json_ld_product(driver)
             seller_name = self._extract_seller_name(driver)
             category = self._extract_category(driver)
             price = self._extract_price(driver, ld_product)
@@ -101,9 +135,6 @@ class AuctionAdapter(PlatformAdapter):
             screenshot_path = self._screenshot(driver, artifact_dir)
 
         images: list[ImageCandidate] = []
-        main_image = (ld_product or {}).get("image")
-        if isinstance(main_image, list):
-            main_image = main_image[0] if main_image else None
         if main_image:
             images.append(ImageCandidate(url=self._normalize(main_image), role="main"))
             actions.append("extracted_main_images")
@@ -139,27 +170,58 @@ class AuctionAdapter(PlatformAdapter):
     def _time_left(self, start: float) -> float:
         return OVERALL_BUDGET_SECONDS - (time.time() - start)
 
-    def _wait_for_challenge_clear(self, driver, actions: list[str]) -> tuple[bool, str | None]:
-        """Wait for the Cloudflare challenge title to go away AND the real
-        product DOM to actually render (the title can briefly show a generic
-        site/category title while the SPA is still transitioning, which is
-        not the same as the product page being ready)."""
+    def _wait_for_product_ready(self, driver, actions: list[str]) -> tuple[bool, str | None]:
+        """Wait for the real product DOM only while no challenge page is visible.
+        Once a Cloudflare/Bot confirmation page is detected, stop immediately:
+        no clicks, scrolls, refreshes, or automatic retries."""
         deadline = time.time() + CLOUDFLARE_WAIT_SECONDS
-        challenge_seen = False
         while time.time() < deadline:
-            title = (driver.title or "").lower()
-            is_challenge = any(token in title for token in CHALLENGE_TITLE_TOKENS)
-            if is_challenge:
-                challenge_seen = True
-            elif self._product_dom_ready(driver):
-                actions.append(
-                    "cloudflare_challenge_resolved" if challenge_seen else "product_dom_ready"
-                )
+            if self._detect_challenge(driver):
+                actions.append("cloudflare_challenge_detected")
+                return False, AUCTION_CLOUDFLARE_REASON
+            if self._product_dom_ready(driver):
+                actions.append("product_dom_ready")
                 return True, None
             time.sleep(1)
-        if challenge_seen:
-            return False, "cloudflare_challenge_not_resolved"
         return False, "product_dom_not_found"
+
+    def _detect_challenge(self, driver) -> dict | None:
+        try:
+            title = driver.title or ""
+            body_text = driver.execute_script("return document.body ? document.body.innerText : ''") or ""
+            html = driver.page_source or ""
+        except Exception:
+            return None
+        haystack = " ".join([title, body_text[:3000], html[:3000]]).lower()
+        for token in CHALLENGE_TOKENS:
+            if token.lower() in haystack:
+                return {
+                    "reason": AUCTION_CLOUDFLARE_REASON,
+                    "token": token,
+                    "title": title,
+                    "detected_at": datetime.utcnow().isoformat(),
+                }
+        return None
+
+    def _blocked_artifacts(
+        self, driver, artifact_dir: str, actions: list[str], challenge: dict
+    ) -> CrawlArtifacts:
+        screenshot_path = self._screenshot(driver, artifact_dir)
+        return CrawlArtifacts(
+            final_page_url=driver.current_url,
+            page_title=driver.title,
+            page_content=driver.page_source,
+            screenshot_path=screenshot_path,
+            status_reason=AUCTION_CLOUDFLARE_REASON,
+            images=[],
+            platform="auction",
+            debug={
+                "actions": actions,
+                "challenge": challenge,
+                "title": challenge.get("title"),
+                "detected_at": challenge.get("detected_at"),
+            },
+        )
 
     def _product_dom_ready(self, driver) -> bool:
         try:
@@ -167,6 +229,15 @@ class AuctionAdapter(PlatformAdapter):
             return bool(el.text.strip())
         except Exception:
             return False
+
+    def _success_prerequisites_met(self, driver, main_image: str | None) -> bool:
+        if self._detect_challenge(driver):
+            return False
+        host = (urlparse(driver.current_url).hostname or "").lower()
+        path = urlparse(driver.current_url).path.lower()
+        if host != "itempage3.auction.co.kr" or "detailview.aspx" not in path:
+            return False
+        return self._product_dom_ready(driver) and bool(main_image)
 
     def _click_if_present(self, driver, selectors: list[str], action_name: str, actions: list[str]) -> None:
         for selector in selectors:
@@ -245,6 +316,12 @@ class AuctionAdapter(PlatformAdapter):
                 if isinstance(item, dict) and item.get("@type") == "Product":
                     return item
         return None
+
+    def _main_image_from_ld(self, ld_product: dict | None) -> str | None:
+        main_image = (ld_product or {}).get("image")
+        if isinstance(main_image, list):
+            main_image = main_image[0] if main_image else None
+        return main_image if isinstance(main_image, str) and main_image else None
 
     def _extract_seller_name(self, driver) -> str | None:
         try:

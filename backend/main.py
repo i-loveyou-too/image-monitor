@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from browser_session import BrowserSessionManager
 from database import init_database
-from routers import jobs, sellers
+from routers import evidence, jobs, sellers
 from selenium_session import SeleniumSessionManager
 
 init_database()
@@ -19,6 +19,7 @@ app.add_middleware(
 
 app.include_router(sellers.router)
 app.include_router(jobs.router)
+app.include_router(evidence.router)
 
 
 @app.get("/health")

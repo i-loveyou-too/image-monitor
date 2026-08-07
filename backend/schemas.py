@@ -58,6 +58,9 @@ class CrawlJobOut(BaseModel):
     final_page_url: Optional[str]
     screenshot_path: Optional[str]
     status_reason: Optional[str]
+    page_full_url: Optional[str] = None
+    detail_merged_url: Optional[str] = None
+    metadata_url: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -72,6 +75,9 @@ class CrawlJobSummary(BaseModel):
     finished_at: Optional[datetime]
     final_page_url: Optional[str]
     screenshot_path: Optional[str]
+    page_full_url: Optional[str] = None
+    detail_merged_url: Optional[str] = None
+    metadata_url: Optional[str] = None
     collected_image_count: int
     main_image_count: int
     detail_image_count: int
@@ -83,7 +89,8 @@ class CrawlJobSummary(BaseModel):
 class CollectedImageOut(BaseModel):
     id: str
     source_image_url: str
-    storage_path: str
+    storage_path: Optional[str] = None
+    image_url: Optional[str] = None
     image_hash: Optional[str]
     sha256_hash: Optional[str]
     image_role: Optional[str]
