@@ -11,6 +11,8 @@ chrome-profile/
 chrome-profile*/
 *.xlsx
 backend/diagnostics/
+scripts/__pycache__/
+scripts/diagnostics/
 tmp/
 frontend/.next/
 frontend/out/

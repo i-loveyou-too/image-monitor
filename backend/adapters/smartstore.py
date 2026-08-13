@@ -1,10 +1,12 @@
+from __future__ import annotations
+
 import os
 import time
 from datetime import datetime
 from urllib.parse import urlparse
 
-from browser_session import BrowserSessionManager
 from adapters.base import CrawlArtifacts, ImageCandidate, PlatformAdapter
+from adapters.smartstore_cdp import SmartstoreCdpAdapter
 from text_utils import clean_text, parse_price
 
 LOGIN_WAIT_SECONDS = 20
@@ -24,6 +26,8 @@ class NaverShoppingAdapter(PlatformAdapter):
         return host in NAVER_SHOPPING_HOSTS
 
     def crawl(self, url: str, artifact_dir: str) -> CrawlArtifacts:
+        from browser_session import BrowserSessionManager
+
         manager = BrowserSessionManager.instance()
         return manager.run_task(lambda page: self._crawl_on_page(page, url, artifact_dir))
 
@@ -91,24 +95,19 @@ class SmartstoreAdapter(PlatformAdapter):
         return "smartstore.naver.com" in host
 
     def crawl(self, url: str, artifact_dir: str) -> CrawlArtifacts:
-        manager = BrowserSessionManager.instance()
+        return SmartstoreCdpAdapter().crawl(url, artifact_dir)
         # All Playwright calls below must run on BrowserSessionManager's one
         # dedicated worker thread (see browser_session.py) — never on
         # whatever FastAPI threadpool thread happens to call crawl().
-        return manager.run_task(lambda page: self._crawl_on_page(page, url, artifact_dir))
 
     def crawl_seller(
         self, url: str, artifact_dir: str, *, seller_name: str | None = None, product_id: str | None = None
     ) -> CrawlArtifacts:
-        manager = BrowserSessionManager.instance()
-        return manager.run_task(
-            lambda page: self._crawl_on_page(
-                page,
-                url,
-                artifact_dir,
-                expected_seller_name=seller_name,
-                requested_product_id=product_id,
-            )
+        return SmartstoreCdpAdapter().crawl(
+            url,
+            artifact_dir,
+            expected_seller_name=seller_name,
+            requested_product_id=product_id,
         )
 
     def _crawl_on_page(

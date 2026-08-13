@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import hashlib
 import io
 import os
@@ -11,7 +13,6 @@ from PIL import Image
 from sqlalchemy.orm import Session
 
 import models
-from adapters.generic import HEADERS
 from adapters.registry import get_adapter_for_url
 from crawl_detection import detect_blocked_page
 from seller_meta import apply_scraped_meta, import_source_metadata_if_needed
@@ -28,6 +29,13 @@ from storage_naming import (
 
 STORAGE_DIR = os.path.join(os.path.dirname(__file__), "storage")
 _SCREENSHOT_FILENAME = "page_full.png"
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/124.0.0.0 Safari/537.36"
+    )
+}
 
 
 def run_crawl(db: Session, seller: models.Seller) -> models.CrawlJob:
