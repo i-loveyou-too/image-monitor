@@ -25,16 +25,19 @@ export function TableBody({ children }: { children: ReactNode }) {
 export function TableRow({
   children,
   onClick,
+  className,
 }: {
   children: ReactNode;
   onClick?: () => void;
+  className?: string;
 }) {
   return (
     <tr
       onClick={onClick}
       className={cn(
         "border-t border-[var(--color-border)] first:border-t-0",
-        onClick && "cursor-pointer hover:bg-[var(--color-surface)]"
+        onClick && "cursor-pointer hover:bg-[var(--color-surface)]",
+        className
       )}
     >
       {children}

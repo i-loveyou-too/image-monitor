@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { ApiError, apiUrl, listJobs, listSellerImages, listSellers } from "@/lib/api";
 import { classifyJob, DisplayStatus } from "@/lib/status";
-import { PLATFORM_SUPPORT } from "@/lib/platforms";
+import { PLATFORM_SUPPORT, SUPPORT_LEVEL_STYLE } from "@/lib/platforms";
+import type { SupportLevel } from "@/lib/platforms";
 import type { CrawlJobSummary, SellerOut } from "@/lib/types";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -176,23 +177,28 @@ export default function DashboardPage() {
       </section>
 
       <section>
-        <h2 className="mb-3 text-[17px] font-semibold text-[var(--color-foreground)]">플랫폼별 지원 상태</h2>
+        <h2 className="mb-3 text-[17px] font-semibold text-[var(--color-foreground)]">지원 마켓</h2>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
           {PLATFORM_SUPPORT.map((p) => (
             <div
               key={p.id}
-              className="flex flex-col gap-1 rounded-[var(--radius-md)] border border-[var(--color-border)] px-3 py-2.5"
+              className="flex min-h-[86px] flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--color-border)] px-3 py-2.5"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-[14px] font-medium text-[var(--color-foreground)]">{p.label}</span>
-                <LevelDot level={p.level} />
+              <div className="flex min-w-0 items-start justify-between gap-2">
+                <span className="min-w-0 text-[14px] font-medium leading-5 text-[var(--color-foreground)]">
+                  {p.label}
+                </span>
+                <SupportBadge level={p.level} label={p.statusLabel} />
               </div>
-              <span className="text-[12px] text-[var(--color-muted)]">{p.note}</span>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] leading-5 text-[var(--color-muted)]">
+                <span>{p.note}</span>
+                {p.method && <span className="text-[var(--color-body)]">{p.method}</span>}
+              </div>
             </div>
           ))}
         </div>
         <p className="mt-2 text-[12px] text-[var(--color-muted)]">
-          이 지원 현황은 API가 아니라 backend/adapters/registry.py를 기준으로 정리한 정적 정보예요.
+          이 지원 현황은 backend/adapters/registry.py와 현재 연결된 어댑터 기준으로 정리한 정적 정보예요.
         </p>
       </section>
 
@@ -238,14 +244,17 @@ function SummaryCard({ label, value }: { label: string; value: number }) {
   );
 }
 
-function LevelDot({ level }: { level: "stable" | "unstable" | "blocked" }) {
-  const color =
-    level === "stable"
-      ? "var(--color-success)"
-      : level === "unstable"
-      ? "var(--color-warning)"
-      : "var(--color-danger)";
-  return <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} aria-hidden />;
+function SupportBadge({ level, label }: { level: SupportLevel; label: string }) {
+  const style = SUPPORT_LEVEL_STYLE[level];
+  return (
+    <span
+      className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] px-2 text-[12px] font-medium"
+      style={{ backgroundColor: style.bg, color: style.fg }}
+    >
+      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: style.dot }} aria-hidden />
+      {label}
+    </span>
+  );
 }
 
 function formatDate(value: string | null): string {
