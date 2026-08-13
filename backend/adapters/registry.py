@@ -4,11 +4,12 @@ from adapters.cokington import CokingtonAdapter
 from adapters.croket import CroketAdapter
 from adapters.elevenst import ElevenStAdapter
 from adapters.generic import GenericAdapter
+from adapters.gmarket import GmarketAdapter
 from adapters.gsshop import GsShopAdapter
 from adapters.hnsmall import HnsmallAdapter
 from adapters.lfmall import LfmallAdapter
 from adapters.shoppingntmall import ShoppingntmallAdapter
-from adapters.smartstore import SmartstoreAdapter
+from adapters.smartstore import NaverShoppingAdapter, SmartstoreAdapter
 from adapters.ssg import SsgAdapter
 
 # 전용 어댑터를 추가하면 이 리스트 맨 앞쪽에 등록 (구체적인 것부터 먼저 매칭되도록).
@@ -18,6 +19,8 @@ ADAPTERS = [
     GsShopAdapter(),
     CjOnstyleAdapter(),
     AuctionAdapter(),
+    GmarketAdapter(),
+    NaverShoppingAdapter(),
     SmartstoreAdapter(),
     SsgAdapter(),
     HnsmallAdapter(),

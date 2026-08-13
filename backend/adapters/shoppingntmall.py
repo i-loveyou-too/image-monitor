@@ -23,11 +23,21 @@ class ShoppingntmallAdapter(PlatformAdapter):
     Its og:title meta tag is a sitewide constant (not per-product - a bug
     in their own template), so product name comes from <title> instead.
     ".detail-wrap" mixes in customer review photos, so ".prd-detail-wrap"
-    is used for images instead. The page's ".price" elements are repeated
-    for every item in an unrelated "recommended products" rail; only the
-    one occurring outside ".prd-info" (that rail's card class) belongs to
-    the product itself. Playwright headless is only used for the mandatory
-    page_full.png screenshot."""
+    is used for the main photo instead. The page's ".price" elements are
+    repeated for every item in an unrelated "recommended products" rail;
+    only the one occurring outside ".prd-info" (that rail's card class)
+    belongs to the product itself.
+
+    Confirmed live: ".prd-detail-wrap" only ever holds the main photo (plus
+    a duplicate thumbnail of it and static shipping-benefit icons) - the
+    real detail description renders inside a same-origin iframe
+    (/goods/detail/goodsDetailM2Describe/{goods_code}) whose own HTML ships
+    with an empty <body> and jQuery/swiper <script> tags; the images are
+    injected client-side, so a plain `requests` fetch of that iframe URL
+    gets nothing. Playwright headless (already used for the mandatory
+    page_full.png screenshot) renders that iframe as a side effect of
+    loading the parent page, so detail images are read from it there
+    instead of re-guessing a static selector."""
 
     def match_url(self, url: str) -> bool:
         host = (urlparse(url).hostname or "").lower()
@@ -42,6 +52,7 @@ class ShoppingntmallAdapter(PlatformAdapter):
         product_name = None
         price = None
         images: list[ImageCandidate] = []
+        main_image_url: str | None = None
 
         if soup is not None:
             actions.append("requests_fetch_ok")
@@ -52,17 +63,22 @@ class ShoppingntmallAdapter(PlatformAdapter):
 
             detail_root = soup.select_one(".prd-detail-wrap")
             if detail_root:
-                for i, img in enumerate(detail_root.find_all("img")):
-                    src = img.get("src") or img.get("data-src")
-                    if not src:
-                        continue
-                    images.append(
-                        ImageCandidate(url=self._strip_cdn_transform(urljoin(final_url, src)), role="main" if i == 0 else "detail")
-                    )
-                actions.append("extracted_prd_detail_wrap_images")
+                img = detail_root.find("img")
+                src = img.get("src") or img.get("data-src") if img else None
+                if src:
+                    main_image_url = self._strip_cdn_transform(urljoin(final_url, src))
+                    images.append(ImageCandidate(url=main_image_url, role="main"))
+                actions.append("extracted_main_image_from_prd_detail_wrap")
 
-        page_title, screenshot_path = self._screenshot(final_url, artifact_dir)
-        actions.append("playwright_headless_screenshot")
+        page_title, screenshot_path, iframe_detail_images = self._render_page(final_url, artifact_dir)
+        actions.append("playwright_headless_rendered")
+        if iframe_detail_images:
+            actions.append("extracted_detail_images_from_describe_iframe")
+        for src in iframe_detail_images:
+            normalized = self._strip_cdn_transform(src)
+            if normalized == main_image_url:
+                continue
+            images.append(ImageCandidate(url=normalized, role="detail"))
 
         unique_images = list(dict.fromkeys((img.url, img.role) for img in images))
 
@@ -115,7 +131,7 @@ class ShoppingntmallAdapter(PlatformAdapter):
                     return price
         return None
 
-    def _screenshot(self, url: str, artifact_dir: str) -> tuple[str | None, str | None]:
+    def _render_page(self, url: str, artifact_dir: str) -> tuple[str | None, str | None, list[str]]:
         try:
             with sync_playwright() as p:
                 browser = p.chromium.launch(headless=True)
@@ -128,9 +144,40 @@ class ShoppingntmallAdapter(PlatformAdapter):
                     page.mouse.wheel(0, 1800)
                     time.sleep(0.4)
                 title = page.title()
+                detail_images = self._extract_describe_iframe_images(page)
                 screenshot_path = f"{artifact_dir}\\page_full.png"
                 page.screenshot(path=screenshot_path, full_page=True)
                 browser.close()
-                return title, screenshot_path
+                return title, screenshot_path, detail_images
         except Exception:
-            return None, None
+            return None, None, []
+
+    def _extract_describe_iframe_images(self, page) -> list[str]:
+        frame = next((f for f in page.frames if "goodsDetailM2Describe" in f.url), None)
+        if frame is None:
+            return []
+        raw = None
+        for _ in range(6):
+            try:
+                raw = frame.evaluate(
+                    """() => Array.from(document.querySelectorAll('img')).map(function(el) {
+                        return {
+                            src: el.getAttribute('src') || el.getAttribute('data-src'),
+                            w: el.naturalWidth || el.width,
+                            h: el.naturalHeight || el.height
+                        };
+                    });"""
+                )
+            except Exception:
+                raw = None
+            if raw:
+                break
+            time.sleep(0.5)
+        results = []
+        for item in raw or []:
+            src = item.get("src")
+            width, height = int(item.get("w") or 0), int(item.get("h") or 0)
+            if not src or src.startswith("data:") or width <= 1 or height <= 1:
+                continue
+            results.append(urljoin(frame.url, src))
+        return list(dict.fromkeys(results))

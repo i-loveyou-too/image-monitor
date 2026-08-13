@@ -12,7 +12,7 @@ Base = declarative_base()
 
 
 def init_database():
-    from models import CrawlJob, CollectedImage, Seller  # noqa: F401
+    from models import CrawlJob, CollectedImage, Seller, SmartstoreSlugCache  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
     with engine.begin() as conn:
@@ -34,6 +34,17 @@ def init_database():
         _ensure_column(conn, "sellers", "scraped_product_name", "VARCHAR")
         _ensure_column(conn, "sellers", "scraped_price", "INTEGER")
         _ensure_column(conn, "sellers", "scraped_at", "DATETIME")
+        _ensure_column(conn, "smartstore_slug_cache", "platform", "VARCHAR")
+        _ensure_column(conn, "smartstore_slug_cache", "store_slug", "VARCHAR")
+        _ensure_column(conn, "smartstore_slug_cache", "seller_name", "VARCHAR")
+        _ensure_column(conn, "smartstore_slug_cache", "channel_name", "VARCHAR")
+        _ensure_column(conn, "smartstore_slug_cache", "channel_no", "INTEGER")
+        _ensure_column(conn, "smartstore_slug_cache", "account_no", "INTEGER")
+        _ensure_column(conn, "smartstore_slug_cache", "verified_product_id", "VARCHAR")
+        _ensure_column(conn, "smartstore_slug_cache", "verified_url", "TEXT")
+        _ensure_column(conn, "smartstore_slug_cache", "source", "VARCHAR")
+        _ensure_column(conn, "smartstore_slug_cache", "created_at", "DATETIME")
+        _ensure_column(conn, "smartstore_slug_cache", "updated_at", "DATETIME")
 
 
 def _ensure_column(conn, table_name: str, column_name: str, column_type: str):

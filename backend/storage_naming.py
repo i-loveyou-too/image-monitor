@@ -187,6 +187,8 @@ def write_metadata_json(job_dir: str, *, seller, job) -> str:
         "page_title": getattr(job, "page_title", None),
         "detected_at": getattr(job, "detected_at", None),
         "challenge_token": getattr(job, "challenge_token", None),
+        "http_status": getattr(job, "http_status", None),
+        "document_responses": getattr(job, "document_responses", None),
         "main_count": getattr(job, "main_count", None),
         "detail_count": getattr(job, "detail_count", None),
         "started_at": job.started_at.isoformat() if job.started_at else None,

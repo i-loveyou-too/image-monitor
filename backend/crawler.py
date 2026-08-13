@@ -15,6 +15,11 @@ from adapters.generic import HEADERS
 from adapters.registry import get_adapter_for_url
 from crawl_detection import detect_blocked_page
 from seller_meta import apply_scraped_meta, import_source_metadata_if_needed
+from smartstore_slug_cache import (
+    extract_product_id,
+    resolve_smartstore_url,
+    save_slug_cache_from_debug,
+)
 from storage_naming import (
     resolve_job_storage_dir,
     resolve_seller_storage_dir,
@@ -45,25 +50,69 @@ def run_crawl(db: Session, seller: models.Seller) -> models.CrawlJob:
 
     try:
         adapter = get_adapter_for_url(seller.product_url)
+        crawl_url = seller.product_url
+        requested_product_id = extract_product_id(seller.product_url)
+        seller_lookup_name = (
+            seller.source_seller_name
+            or seller.scraped_seller_name
+            or seller.seller_name
+        )
+        smartstore_resolution = None
+        if hasattr(adapter, "crawl_seller"):
+            smartstore_resolution = resolve_smartstore_url(
+                db,
+                seller.product_url,
+                seller_name=seller_lookup_name,
+            )
+            crawl_url = smartstore_resolution.resolved_url
         # Adapter visits the URL once and both extracts page meta and takes the
         # screenshot in that same browser session; the screenshot lands in tmp_dir
         # since we don't know the final storage folder name until after scraped_*
         # is updated below.
-        artifacts = adapter.crawl(seller.product_url, artifact_dir=tmp_dir)
+        if hasattr(adapter, "crawl_seller"):
+            artifacts = adapter.crawl_seller(
+                crawl_url,
+                artifact_dir=tmp_dir,
+                seller_name=seller_lookup_name,
+                product_id=requested_product_id,
+            )
+            artifacts.debug["smartstore_slug_resolution"] = (
+                smartstore_resolution.__dict__ if smartstore_resolution else None
+            )
+        else:
+            artifacts = adapter.crawl(seller.product_url, artifact_dir=tmp_dir)
 
         job.final_page_url = artifacts.final_page_url
         _attach_artifact_metadata(job, artifacts, main_count=0, detail_count=0)
+        learned_cache = None
+        if hasattr(adapter, "crawl_seller"):
+            learned_cache = save_slug_cache_from_debug(
+                db,
+                debug=artifacts.debug,
+                requested_product_id=requested_product_id,
+                expected_seller_name=seller_lookup_name,
+                final_url=artifacts.final_page_url,
+            )
+            if learned_cache is not None:
+                artifacts.debug["smartstore_slug_cache_saved"] = True
+                db.commit()
+            else:
+                artifacts.debug["smartstore_slug_cache_saved"] = False
 
         # An adapter can set artifacts.status_reason when it already knows
         # precisely why it's blocked (e.g. a Cloudflare challenge that never
         # cleared, or a Naver login/captcha redirect it waited out itself).
         # No existing adapter populates this field, so this is a no-op for
         # them; detect_blocked_page() remains the sole decision-maker there.
-        blocked_reason = artifacts.status_reason or detect_blocked_page(
+        adapter_reason = artifacts.status_reason
+        detected_blocked_reason = detect_blocked_page(
             artifacts.final_page_url,
             artifacts.page_title,
             artifacts.page_content,
         )
+        blocked_reason = detected_blocked_reason
+        if adapter_reason and not _is_product_dom_failure(adapter_reason):
+            blocked_reason = adapter_reason
 
         if not blocked_reason and apply_scraped_meta(seller, artifacts):
             db.commit()
@@ -82,6 +131,16 @@ def run_crawl(db: Session, seller: models.Seller) -> models.CrawlJob:
         if blocked_reason:
             job.status = "blocked"
             job.status_reason = blocked_reason
+            job.finished_at = datetime.utcnow()
+            _attach_artifact_metadata(job, artifacts, main_count=0, detail_count=0)
+            write_metadata_json(job_dir, seller=seller, job=job)
+            db.commit()
+            db.refresh(job)
+            return job
+
+        if adapter_reason:
+            job.status = "failed"
+            job.status_reason = adapter_reason
             job.finished_at = datetime.utcnow()
             _attach_artifact_metadata(job, artifacts, main_count=0, detail_count=0)
             write_metadata_json(job_dir, seller=seller, job=job)
@@ -244,10 +303,16 @@ def _looks_like_non_product_image(url: str) -> bool:
     return any(token in lowered for token in blocked_tokens)
 
 
+def _is_product_dom_failure(reason: str) -> bool:
+    return reason == "product_dom_not_found" or reason.endswith("_product_dom_not_confirmed")
+
+
 def _attach_artifact_metadata(job, artifacts, *, main_count: int, detail_count: int) -> None:
     job.page_title = artifacts.page_title
     job.detected_at = (artifacts.debug or {}).get("detected_at")
     challenge = (artifacts.debug or {}).get("challenge") or {}
     job.challenge_token = challenge.get("token") if isinstance(challenge, dict) else None
+    job.http_status = (artifacts.debug or {}).get("final_document_status")
+    job.document_responses = (artifacts.debug or {}).get("document_responses")
     job.main_count = main_count
     job.detail_count = detail_count

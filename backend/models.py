@@ -83,3 +83,20 @@ class CollectedImage(Base):
 
     seller = relationship("Seller", back_populates="images")
     crawl_job = relationship("CrawlJob", back_populates="images")
+
+
+class SmartstoreSlugCache(Base):
+    __tablename__ = "smartstore_slug_cache"
+
+    id = Column(String, primary_key=True, default=gen_uuid)
+    platform = Column(String, default="naver_smartstore", nullable=False)
+    store_slug = Column(String, nullable=False)
+    seller_name = Column(String, nullable=True)
+    channel_name = Column(String, nullable=True)
+    channel_no = Column(Integer, nullable=True)
+    account_no = Column(Integer, nullable=True)
+    verified_product_id = Column(String, nullable=True)
+    verified_url = Column(Text, nullable=True)
+    source = Column(String, default="preloaded_state", nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)

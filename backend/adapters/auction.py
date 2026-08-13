@@ -1,14 +1,19 @@
+import os
 import time
 from datetime import datetime
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from adapters.base import CrawlArtifacts, ImageCandidate, PlatformAdapter
-from selenium_session import SeleniumSessionManager
+from marketplace_browser_session import (
+    MarketplaceBrowserSessionManager,
+    document_responses,
+    final_document_status,
+)
 from text_utils import clean_text, parse_price
 
 CLOUDFLARE_WAIT_SECONDS = 30
-REDIRECT_WAIT_SECONDS = 15
 OVERALL_BUDGET_SECONDS = 60
+NAV_TIMEOUT_MS = 30000
 AUCTION_CLOUDFLARE_REASON = "auction_cloudflare_challenge"
 CHALLENGE_TOKENS = [
     "just a moment",
@@ -18,8 +23,9 @@ CHALLENGE_TOKENS = [
     "원활한 서비스 이용을 위한 간단한 확인 안내",
     "사람인지 확인하십시오",
     "봇(bot)이란",
-    "cloudflare",
     "cf-turnstile",
+    "challenges.cloudflare.com",
+    "cdn-cgi/challenge-platform",
 ]
 
 # Assets served alongside the real product image from the same seller CDN but
@@ -27,112 +33,93 @@ CHALLENGE_TOKENS = [
 # banner, section title labels, claim badge) rather than product evidence.
 NON_PRODUCT_DETAIL_TOKENS = ["tit_info", "tit_dinfo", "caution", "claim_a", "_as.gif", "/all-"]
 
-
 class AuctionAdapter(PlatformAdapter):
-    """Auction (link.auction.co.kr) sits behind Cloudflare. A headless or
-    headless-fingerprinted Playwright session never gets past the "Just a
-    moment..." challenge (verified: it still shows 30s later). A headful
-    Selenium session with Chrome's own automation-detection switches turned
-    off does reach the real item page, so this adapter drives that instead of
-    the shared Playwright BrowserSessionManager used by the other adapters."""
+    """Auction adapter using a serialized, persistent, headful Chrome session."""
 
     def match_url(self, url: str) -> bool:
         host = (urlparse(url).hostname or "").lower()
         return "auction.co.kr" in host
 
     def crawl(self, url: str, artifact_dir: str) -> CrawlArtifacts:
+        manager = MarketplaceBrowserSessionManager.instance()
+        artifacts = manager.run_task(
+            lambda page: self._crawl_on_page(page, url, artifact_dir)
+        )
+        if artifacts.status_reason == AUCTION_CLOUDFLARE_REASON:
+            manager.shutdown()
+        return artifacts
+
+    def _crawl_on_page(self, page, url: str, artifact_dir: str) -> CrawlArtifacts:
         actions: list[str] = []
         start = time.time()
-        manager = SeleniumSessionManager.instance()
+        target_url = self._resolve_gate_url(url)
+        if target_url != url:
+            actions.append("resolved_gate_url_locally")
+        page.goto(target_url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+        actions.append("navigated_to_product_url")
 
-        with manager.tab_session() as driver:
-            driver.get(url)
-            actions.append("navigated_to_gate_url")
+        challenge = self._detect_challenge(page)
+        if challenge:
+            actions.append("cloudflare_challenge_detected")
+            return self._blocked_artifacts(page, artifact_dir, actions, challenge)
 
-            redirect_deadline = time.time() + REDIRECT_WAIT_SECONDS
-            while time.time() < redirect_deadline:
-                challenge = self._detect_challenge(driver)
-                if challenge:
-                    actions.append("cloudflare_challenge_detected")
-                    return self._blocked_artifacts(driver, artifact_dir, actions, challenge)
-                if (urlparse(driver.current_url).hostname or "") != "link.auction.co.kr":
-                    actions.append("redirected_to_product_url")
-                    break
-                time.sleep(0.5)
+        resolved, failure_reason = self._wait_for_product_ready(page, actions)
+        final_url = self._current_url(page)
+        page_title = page.title()
 
-            challenge = self._detect_challenge(driver)
-            if challenge:
-                actions.append("cloudflare_challenge_detected")
-                return self._blocked_artifacts(driver, artifact_dir, actions, challenge)
-
-            resolved, failure_reason = self._wait_for_product_ready(driver, actions)
-            final_url = driver.current_url
-            page_title = driver.title
-
-            if not resolved:
-                screenshot_path = self._screenshot(driver, artifact_dir)
-                return CrawlArtifacts(
-                    final_page_url=final_url,
-                    page_title=page_title,
-                    page_content=driver.page_source,
-                    screenshot_path=screenshot_path,
-                    status_reason=failure_reason,
-                    images=[],
-                    platform="auction",
-                    debug={"actions": actions},
-                )
-
-            ld_product = self._extract_json_ld_product(driver)
-            main_image = self._main_image_from_ld(ld_product)
-            if not self._success_prerequisites_met(driver, main_image):
-                screenshot_path = self._screenshot(driver, artifact_dir)
-                return CrawlArtifacts(
-                    final_page_url=driver.current_url,
-                    page_title=driver.title,
-                    page_content=driver.page_source,
-                    screenshot_path=screenshot_path,
-                    images=[],
-                    platform="auction",
-                    debug={"actions": actions, "failure_reason": "auction_product_dom_not_confirmed"},
-                )
-
-            self._click_if_present(
-                driver, ["#itemInfo_tab"], "clicked_product_detail_tab", actions
-            )
-            # Note: a generic "더보기"/".dropdown" click was tried here but
-            # removed — on Auction's item page that selector also matches the
-            # category breadcrumb's "더보기" link, whose href runs
-            # NavigationBar.goUrl(...) and navigates away to the category
-            # browse page instead of expanding anything on the product page.
-            # The detail description iframe (hIfrmExplainView) renders on its
-            # own without needing an expand click, so this is a no-op skip.
-            actions.append("skipped_clicked_expand_button")
-
-            seller_name = self._extract_seller_name(driver)
-            category = self._extract_category(driver)
-            price = self._extract_price(driver, ld_product)
-            product_name = (
-                clean_text((ld_product or {}).get("name"))
-                or self._text(driver, ".itemtit")
-                or clean_text(driver.title)
+        if not resolved:
+            screenshot_path = self._screenshot(page, artifact_dir)
+            return CrawlArtifacts(
+                final_page_url=final_url,
+                page_title=page_title,
+                page_content=page.content(),
+                screenshot_path=screenshot_path,
+                status_reason=failure_reason,
+                images=[],
+                platform="auction",
+                debug=self._debug(page, actions),
             )
 
-            detail_images: list[str] = []
-            if self._time_left(start) > 5:
-                detail_frame = self._find_element(driver, "id", "hIfrmExplainView")
-                if detail_frame is not None:
-                    try:
-                        driver.switch_to.frame(detail_frame)
-                        actions.append("entered_detail_iframe")
-                        time.sleep(1.5)
-                        detail_images = self._extract_detail_images(driver)
-                    finally:
-                        driver.switch_to.default_content()
+        ld_product = self._extract_json_ld_product(page)
+        main_image = self._main_image_from_ld(ld_product)
+        if not self._success_prerequisites_met(page, main_image):
+            screenshot_path = self._screenshot(page, artifact_dir)
+            return CrawlArtifacts(
+                final_page_url=self._current_url(page),
+                page_title=page.title(),
+                page_content=page.content(),
+                screenshot_path=screenshot_path,
+                status_reason="auction_product_dom_not_confirmed",
+                images=[],
+                platform="auction",
+                debug=self._debug(page, actions),
+            )
 
-            self._scroll_to_bottom(driver, actions, start)
+        self._click_if_present(page, ["#itemInfo_tab"], "clicked_product_detail_tab", actions)
+        actions.append("skipped_clicked_expand_button")
 
-            page_content = driver.page_source
-            screenshot_path = self._screenshot(driver, artifact_dir)
+        seller_name = self._extract_seller_name(page)
+        category = self._extract_category(page)
+        price = self._extract_price(page, ld_product)
+        product_name = (
+            clean_text((ld_product or {}).get("name"))
+            or self._text(page, ".itemtit")
+            or clean_text(page.title())
+        )
+
+        detail_images: list[str] = []
+        if self._time_left(start) > 5:
+            frame_element = page.query_selector("#hIfrmExplainView")
+            if frame_element is not None:
+                frame = frame_element.content_frame()
+                if frame is not None:
+                    actions.append("entered_detail_iframe")
+                    time.sleep(1.5)
+                    detail_images = self._extract_detail_images(frame)
+
+        self._scroll_to_bottom(page, actions, start)
+        page_content = page.content()
+        screenshot_path = self._screenshot(page, artifact_dir)
 
         images: list[ImageCandidate] = []
         if main_image:
@@ -157,7 +144,7 @@ class AuctionAdapter(PlatformAdapter):
             seller_name=seller_name,
             product_name=product_name,
             price=price,
-            debug={"actions": actions},
+            debug=self._debug(page, actions),
         )
 
     def extract_images(self, url: str) -> list[str]:
@@ -167,29 +154,67 @@ class AuctionAdapter(PlatformAdapter):
     def extract_meta(self, url: str) -> dict:
         return {}
 
+    def _resolve_gate_url(self, url: str) -> str:
+        parsed = urlparse(url)
+        if (parsed.hostname or "").lower() != "link.auction.co.kr":
+            return url
+        item_no = parse_qs(parsed.query).get("item-no", [None])[0]
+        if not item_no:
+            return url
+        return "https://itempage3.auction.co.kr/DetailView.aspx?" + urlencode(
+            {"itemno": item_no}
+        )
+
+    def _debug(self, page, actions: list[str], **extra) -> dict:
+        return {
+            "actions": actions,
+            "document_responses": document_responses(page),
+            "final_document_status": final_document_status(page),
+            **extra,
+        }
+
+    def _current_url(self, page) -> str:
+        # page.url can lag behind the real navigation state right after a
+        # client-side redirect intercepted by Cloudflare's challenge (verified
+        # live: page.url stayed on the gate URL while window.location.href
+        # already reflected the real item URL). Reading window.location.href
+        # directly is the reliable source of truth.
+        try:
+            return page.evaluate("() => window.location.href")
+        except Exception:
+            return page.url
+
     def _time_left(self, start: float) -> float:
         return OVERALL_BUDGET_SECONDS - (time.time() - start)
 
-    def _wait_for_product_ready(self, driver, actions: list[str]) -> tuple[bool, str | None]:
+    def _wait_for_product_ready(self, page, actions: list[str]) -> tuple[bool, str | None]:
         """Wait for the real product DOM only while no challenge page is visible.
         Once a Cloudflare/Bot confirmation page is detected, stop immediately:
         no clicks, scrolls, refreshes, or automatic retries."""
         deadline = time.time() + CLOUDFLARE_WAIT_SECONDS
         while time.time() < deadline:
-            if self._detect_challenge(driver):
+            if self._detect_challenge(page):
                 actions.append("cloudflare_challenge_detected")
                 return False, AUCTION_CLOUDFLARE_REASON
-            if self._product_dom_ready(driver):
+            if self._product_dom_ready(page):
                 actions.append("product_dom_ready")
                 return True, None
             time.sleep(1)
         return False, "product_dom_not_found"
 
-    def _detect_challenge(self, driver) -> dict | None:
+    def _detect_challenge(self, page) -> dict | None:
+        response_status = final_document_status(page)
+        if response_status in {403, 429}:
+            return {
+                "reason": AUCTION_CLOUDFLARE_REASON,
+                "token": f"http_{response_status}",
+                "title": page.title() or "",
+                "detected_at": datetime.utcnow().isoformat(),
+            }
         try:
-            title = driver.title or ""
-            body_text = driver.execute_script("return document.body ? document.body.innerText : ''") or ""
-            html = driver.page_source or ""
+            title = page.title() or ""
+            body_text = page.evaluate("() => document.body ? document.body.innerText : ''") or ""
+            html = page.content() or ""
         except Exception:
             return None
         haystack = " ".join([title, body_text[:3000], html[:3000]]).lower()
@@ -204,55 +229,55 @@ class AuctionAdapter(PlatformAdapter):
         return None
 
     def _blocked_artifacts(
-        self, driver, artifact_dir: str, actions: list[str], challenge: dict
+        self, page, artifact_dir: str, actions: list[str], challenge: dict
     ) -> CrawlArtifacts:
-        screenshot_path = self._screenshot(driver, artifact_dir)
+        screenshot_path = self._screenshot(page, artifact_dir)
         return CrawlArtifacts(
-            final_page_url=driver.current_url,
-            page_title=driver.title,
-            page_content=driver.page_source,
+            final_page_url=self._current_url(page),
+            page_title=page.title(),
+            page_content=page.content(),
             screenshot_path=screenshot_path,
             status_reason=AUCTION_CLOUDFLARE_REASON,
             images=[],
             platform="auction",
-            debug={
-                "actions": actions,
-                "challenge": challenge,
-                "title": challenge.get("title"),
-                "detected_at": challenge.get("detected_at"),
-            },
+            debug=self._debug(
+                page,
+                actions,
+                challenge=challenge,
+                title=challenge.get("title"),
+                detected_at=challenge.get("detected_at"),
+            ),
         )
 
-    def _product_dom_ready(self, driver) -> bool:
+    def _product_dom_ready(self, page) -> bool:
         try:
-            el = driver.find_element("css selector", ".itemtit")
-            return bool(el.text.strip())
+            text = page.evaluate(
+                "() => { const el = document.querySelector('.itemtit'); return el ? el.innerText : null; }"
+            )
+            return bool((text or "").strip())
         except Exception:
             return False
 
-    def _success_prerequisites_met(self, driver, main_image: str | None) -> bool:
-        if self._detect_challenge(driver):
+    def _success_prerequisites_met(self, page, main_image: str | None) -> bool:
+        if self._detect_challenge(page):
             return False
-        host = (urlparse(driver.current_url).hostname or "").lower()
-        path = urlparse(driver.current_url).path.lower()
+        current_url = self._current_url(page)
+        host = (urlparse(current_url).hostname or "").lower()
+        path = urlparse(current_url).path.lower()
         if host != "itempage3.auction.co.kr" or "detailview.aspx" not in path:
             return False
-        return self._product_dom_ready(driver) and bool(main_image)
+        return self._product_dom_ready(page) and bool(main_image)
 
-    def _click_if_present(self, driver, selectors: list[str], action_name: str, actions: list[str]) -> None:
+    def _click_if_present(self, page, selectors: list[str], action_name: str, actions: list[str]) -> None:
         for selector in selectors:
             try:
                 if selector.startswith("text="):
-                    els = driver.find_elements(
-                        "xpath", f"//*[contains(text(), '{selector[5:]}')]"
-                    )
-                    el = els[0] if els else None
+                    locator = page.locator(f"xpath=//*[contains(text(), '{selector[5:]}')]")
                 else:
-                    els = driver.find_elements("css selector", selector)
-                    el = els[0] if els else None
-                if el is None:
+                    locator = page.locator(selector)
+                if locator.count() == 0:
                     continue
-                el.click()
+                locator.first.click(timeout=2000)
                 actions.append(action_name)
                 time.sleep(0.8)
                 return
@@ -260,30 +285,26 @@ class AuctionAdapter(PlatformAdapter):
                 continue
         actions.append(f"skipped_{action_name}")
 
-    def _text(self, driver, selector: str) -> str | None:
+    def _text(self, page, selector: str) -> str | None:
         try:
-            el = driver.find_element("css selector", selector)
-            return clean_text(el.text)
+            locator = page.locator(selector)
+            if locator.count() == 0:
+                return None
+            return clean_text(locator.first.inner_text())
         except Exception:
             return None
 
-    def _find_element(self, driver, by: str, value: str):
-        try:
-            return driver.find_element(by, value)
-        except Exception:
-            return None
-
-    def _scroll_to_bottom(self, driver, actions: list[str], start: float, max_steps: int = 8) -> None:
-        last_height = driver.execute_script("return document.body.scrollHeight")
+    def _scroll_to_bottom(self, page, actions: list[str], start: float, max_steps: int = 8) -> None:
+        last_height = page.evaluate("() => document.body.scrollHeight")
         for step in range(1, max_steps + 1):
             if self._time_left(start) < 8:
                 break
-            driver.execute_script("window.scrollBy(0, 1600);")
+            page.evaluate("() => window.scrollBy(0, 1600)")
             actions.append(f"scrolled_step_{step}")
             time.sleep(0.6)
-            new_height = driver.execute_script("return document.body.scrollHeight")
-            at_bottom = driver.execute_script(
-                "return (window.innerHeight + window.scrollY) >= document.body.scrollHeight - 50"
+            new_height = page.evaluate("() => document.body.scrollHeight")
+            at_bottom = page.evaluate(
+                "() => (window.innerHeight + window.scrollY) >= document.body.scrollHeight - 50"
             )
             if at_bottom and new_height == last_height:
                 break
@@ -291,17 +312,17 @@ class AuctionAdapter(PlatformAdapter):
         actions.append("reached_page_bottom")
         time.sleep(1)  # let any lazy-loaded images finish requesting
 
-    def _screenshot(self, driver, artifact_dir: str) -> str:
-        screenshot_path = f"{artifact_dir}\\page_full.png"
-        driver.save_screenshot(screenshot_path)
+    def _screenshot(self, page, artifact_dir: str) -> str:
+        screenshot_path = os.path.join(artifact_dir, "page_full.png")
+        page.screenshot(path=screenshot_path, full_page=True)
         return screenshot_path
 
-    def _extract_json_ld_product(self, driver) -> dict | None:
+    def _extract_json_ld_product(self, page) -> dict | None:
         import json
 
         try:
-            blocks = driver.execute_script(
-                "return Array.from(document.querySelectorAll('script[type=\"application/ld+json\"]'))"
+            blocks = page.evaluate(
+                "() => Array.from(document.querySelectorAll('script[type=\"application/ld+json\"]'))"
                 ".map(s => s.textContent)"
             )
         except Exception:
@@ -323,35 +344,43 @@ class AuctionAdapter(PlatformAdapter):
             main_image = main_image[0] if main_image else None
         return main_image if isinstance(main_image, str) and main_image else None
 
-    def _extract_seller_name(self, driver) -> str | None:
+    def _extract_seller_name(self, page) -> str | None:
         try:
-            els = driver.find_elements("css selector", "[class*=seller]")
+            texts = page.evaluate(
+                "() => Array.from(document.querySelectorAll('[class*=seller]')).map(el => el.innerText)"
+            )
         except Exception:
             return None
-        for el in els:
-            text = clean_text(el.text)
-            if text and len(text) <= 30 and "\n" not in (el.text or ""):
-                return text
+        for raw_text in texts or []:
+            cleaned = clean_text(raw_text)
+            if cleaned and len(cleaned) <= 30 and "\n" not in (raw_text or ""):
+                return cleaned
         return None
 
-    def _extract_category(self, driver) -> str | None:
+    def _extract_category(self, page) -> str | None:
         try:
-            el = driver.find_element("css selector", ".category_wrap a.dropdown")
-            text = el.text.replace("더보기", "").strip()
-            return clean_text(text)
+            text = page.evaluate(
+                "() => { const el = document.querySelector('.category_wrap a.dropdown'); "
+                "return el ? el.innerText : null; }"
+            )
         except Exception:
             return None
+        if text is None:
+            return None
+        return clean_text(text.replace("더보기", "").strip())
 
-    def _extract_price(self, driver, ld_product: dict | None) -> int | None:
+    def _extract_price(self, page, ld_product: dict | None) -> int | None:
         try:
-            els = driver.find_elements("css selector", "[class*=price] strong")
-            for el in els:
-                text = el.text.replace("판매가", "").strip()
-                price = parse_price(text)
-                if price:
-                    return price
+            texts = page.evaluate(
+                "() => Array.from(document.querySelectorAll('[class*=price] strong')).map(el => el.innerText)"
+            )
         except Exception:
-            pass
+            texts = []
+        for raw_text in texts or []:
+            cleaned = (raw_text or "").replace("판매가", "").strip()
+            price = parse_price(cleaned)
+            if price:
+                return price
         if ld_product:
             description = ld_product.get("description")
             price = parse_price(description)
@@ -359,17 +388,13 @@ class AuctionAdapter(PlatformAdapter):
                 return price
         return None
 
-    def _extract_detail_images(self, driver) -> list[str]:
-        # Unlike Playwright's page.evaluate(), Selenium's execute_script() runs
-        # the string as a plain function BODY — an arrow-function expression
-        # with no `return` just gets defined and discarded, always yielding
-        # None. This needs an explicit `return`. Also retried briefly since
-        # the detail iframe can still be mid-navigation right after switching
-        # into it.
+    def _extract_detail_images(self, frame) -> list[str]:
+        # The detail iframe can still be mid-navigation right after switching
+        # into it, so this is retried briefly.
         raw = None
         for _ in range(5):
-            raw = driver.execute_script(
-                """return Array.from(document.querySelectorAll('img')).map(function(el) {
+            raw = frame.evaluate(
+                """() => Array.from(document.querySelectorAll('img')).map(function(el) {
                     return {
                         src: el.getAttribute('src') || el.getAttribute('data-src') || el.getAttribute('data-original'),
                         w: el.naturalWidth || el.width,

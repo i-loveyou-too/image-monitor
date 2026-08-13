@@ -1,4 +1,5 @@
 import os
+import threading
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
@@ -20,8 +21,16 @@ from storage_naming import (
 
 router = APIRouter(prefix="/sellers", tags=["sellers"])
 
-AUCTION_CLOUDFLARE_REASON = "auction_cloudflare_challenge"
-AUCTION_RETRY_COOLDOWN_MINUTES = 15
+MARKETPLACE_CLOUDFLARE_REASONS = {
+    "auction": "auction_cloudflare_challenge",
+    "gmarket": "gmarket_cloudflare_challenge",
+}
+MARKETPLACE_RETRY_COOLDOWN_MINUTES = 15
+MARKETPLACE_MIN_INTERVAL_SECONDS = 60
+_MARKETPLACE_RUN_LOCKS = {
+    "auction": threading.Lock(),
+    "gmarket": threading.Lock(),
+}
 
 
 def _seller_to_out(seller: models.Seller) -> schemas.SellerOut:
@@ -107,9 +116,21 @@ def trigger_crawl(seller_id: str, db: Session = Depends(get_db)):
     seller = db.query(models.Seller).filter(models.Seller.id == seller_id).first()
     if not seller:
         raise HTTPException(status_code=404, detail="Seller not found")
-    _raise_if_auction_retry_blocked(db, seller)
-    job = run_crawl(db, seller)
-    return _job_to_out(job)
+    platform = _marketplace_platform(seller.product_url)
+    run_lock = _MARKETPLACE_RUN_LOCKS.get(platform) if platform else None
+    if run_lock is not None and not run_lock.acquire(blocking=False):
+        raise HTTPException(
+            status_code=429,
+            detail=f"{platform.title()} crawl is already running. Retry later.",
+            headers={"Retry-After": str(MARKETPLACE_MIN_INTERVAL_SECONDS)},
+        )
+    try:
+        _raise_if_marketplace_retry_blocked(db, seller)
+        job = run_crawl(db, seller)
+        return _job_to_out(job)
+    finally:
+        if run_lock is not None:
+            run_lock.release()
 
 
 @router.get("/{seller_id}/images", response_model=list[schemas.CollectedImageOut])
@@ -163,59 +184,79 @@ def list_seller_jobs(seller_id: str, db: Session = Depends(get_db)):
     return results
 
 
-def _raise_if_auction_retry_blocked(db: Session, seller: models.Seller) -> None:
-    if not _is_auction_url(seller.product_url):
+def _raise_if_marketplace_retry_blocked(db: Session, seller: models.Seller) -> None:
+    platform = _marketplace_platform(seller.product_url)
+    if platform is None:
         return
 
-    cutoff = datetime.utcnow() - timedelta(minutes=AUCTION_RETRY_COOLDOWN_MINUTES)
+    now = datetime.utcnow()
+    cutoff = now - timedelta(minutes=MARKETPLACE_RETRY_COOLDOWN_MINUTES)
     latest_same_seller = (
         db.query(models.CrawlJob)
         .filter(models.CrawlJob.seller_id == seller.id)
         .order_by(models.CrawlJob.started_at.desc())
         .first()
     )
-    if _is_recent_auction_challenge(latest_same_seller, cutoff):
+    if _is_recent_marketplace_challenge(latest_same_seller, platform, cutoff):
         raise HTTPException(
             status_code=429,
             detail=(
-                "Auction Cloudflare challenge was detected recently for this URL. "
-                f"Retry after {AUCTION_RETRY_COOLDOWN_MINUTES} minutes."
+                f"{platform.title()} Cloudflare challenge was detected recently for this URL. "
+                f"Retry after {MARKETPLACE_RETRY_COOLDOWN_MINUTES} minutes."
             ),
+            headers={"Retry-After": str(MARKETPLACE_RETRY_COOLDOWN_MINUTES * 60)},
         )
 
+    host_token = "auction.co.kr" if platform == "auction" else "gmarket.co.kr"
     recent_jobs = (
         db.query(models.CrawlJob)
         .join(models.Seller, models.Seller.id == models.CrawlJob.seller_id)
         .filter(models.CrawlJob.started_at >= cutoff)
+        .filter(models.Seller.product_url.ilike(f"%{host_token}%"))
         .order_by(models.CrawlJob.started_at.desc())
         .limit(2)
         .all()
     )
-    recent_auction_challenges = [
-        job
-        for job in recent_jobs
-        if _is_auction_url(job.seller.product_url) and _is_recent_auction_challenge(job, cutoff)
-    ]
-    if len(recent_auction_challenges) >= 2:
+    if len(recent_jobs) == 2 and all(
+        _is_recent_marketplace_challenge(job, platform, cutoff) for job in recent_jobs
+    ):
         raise HTTPException(
             status_code=429,
             detail=(
-                "Auction jobs are consecutively blocked by Cloudflare. "
-                f"Retry after {AUCTION_RETRY_COOLDOWN_MINUTES} minutes."
+                f"{platform.title()} jobs are consecutively blocked by Cloudflare. "
+                f"Retry after {MARKETPLACE_RETRY_COOLDOWN_MINUTES} minutes."
             ),
+            headers={"Retry-After": str(MARKETPLACE_RETRY_COOLDOWN_MINUTES * 60)},
         )
 
+    latest_platform_job = recent_jobs[0] if recent_jobs else None
+    if latest_platform_job and latest_platform_job.started_at:
+        elapsed = (now - latest_platform_job.started_at).total_seconds()
+        if elapsed < MARKETPLACE_MIN_INTERVAL_SECONDS:
+            retry_after = max(1, int(MARKETPLACE_MIN_INTERVAL_SECONDS - elapsed))
+            raise HTTPException(
+                status_code=429,
+                detail=f"{platform.title()} requests are rate-limited. Retry later.",
+                headers={"Retry-After": str(retry_after)},
+            )
 
-def _is_recent_auction_challenge(job: models.CrawlJob | None, cutoff: datetime) -> bool:
+
+def _is_recent_marketplace_challenge(
+    job: models.CrawlJob | None, platform: str, cutoff: datetime
+) -> bool:
     return bool(
         job
         and job.started_at
         and job.started_at >= cutoff
         and job.status == "blocked"
-        and job.status_reason == AUCTION_CLOUDFLARE_REASON
+        and job.status_reason == MARKETPLACE_CLOUDFLARE_REASONS[platform]
     )
 
 
-def _is_auction_url(url: str | None) -> bool:
+def _marketplace_platform(url: str | None) -> str | None:
     host = (urlparse(url or "").hostname or "").lower()
-    return "auction.co.kr" in host
+    if "auction.co.kr" in host:
+        return "auction"
+    if "gmarket.co.kr" in host:
+        return "gmarket"
+    return None

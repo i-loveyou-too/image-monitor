@@ -33,12 +33,15 @@ import threading
 
 from playwright.sync_api import sync_playwright
 
-DEFAULT_PROFILE_DIR = r"C:\image-monitor\chrome-profile"
-DEFAULT_VIEWPORT = {"width": 1440, "height": 1000}
-USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+DEFAULT_PROFILE_DIR = os.environ.get(
+    "IMAGE_MONITOR_NAVER_PROFILE_DIR",
+    "/Users/kyunglim/chrome-image-monitor",
 )
+DEFAULT_PROFILE_DIRECTORY = os.environ.get(
+    "IMAGE_MONITOR_NAVER_PROFILE_DIRECTORY",
+    "Profile 1",
+)
+DEFAULT_VIEWPORT = {"width": 1440, "height": 1000}
 
 _SHUTDOWN_SENTINEL = object()
 
@@ -56,6 +59,7 @@ class BrowserSessionManager:
         self._state_lock = threading.Lock()  # guards worker thread start/stop
         self._worker_thread: threading.Thread | None = None
         self._call_queue: "queue.Queue" = queue.Queue()
+        self._startup_error: BaseException | None = None
         self._shutdown_registered = False
 
     @classmethod
@@ -70,31 +74,52 @@ class BrowserSessionManager:
             if self._worker_thread is not None and self._worker_thread.is_alive():
                 return
             ready = threading.Event()
+            self._startup_error = None
             self._worker_thread = threading.Thread(
                 target=self._worker_loop, args=(ready,), daemon=True, name="playwright-persistent"
             )
             self._worker_thread.start()
-            ready.wait(timeout=60)
+            if not ready.wait(timeout=60):
+                raise RuntimeError("Naver Chrome session did not start within 60 seconds")
+            if self._startup_error is not None:
+                raise RuntimeError(
+                    f"Naver Chrome session failed to start: {self._startup_error}"
+                ) from self._startup_error
             if not self._shutdown_registered:
                 atexit.register(self.shutdown)
                 self._shutdown_registered = True
 
     def _worker_loop(self, ready: threading.Event) -> None:
-        os.makedirs(self._profile_dir, exist_ok=True)
-        playwright = sync_playwright().start()
-        launch_kwargs = dict(
-            user_data_dir=self._profile_dir,
-            headless=False,
-            viewport=DEFAULT_VIEWPORT,
-            user_agent=USER_AGENT,
-            args=["--start-maximized"],
-        )
+        playwright = None
+        context = None
         try:
-            context = playwright.chromium.launch_persistent_context(channel="chrome", **launch_kwargs)
-        except Exception:
-            # Installed Google Chrome not found under the "chrome" channel;
-            # fall back to Playwright's bundled Chromium, still headful/persistent.
-            context = playwright.chromium.launch_persistent_context(**launch_kwargs)
+            os.makedirs(self._profile_dir, exist_ok=True)
+            lock_path = os.path.join(self._profile_dir, "SingletonLock")
+            if os.path.lexists(lock_path):
+                raise RuntimeError(
+                    f"Chrome profile is already in use: {self._profile_dir} "
+                    f"({DEFAULT_PROFILE_DIRECTORY})"
+                )
+            playwright = sync_playwright().start()
+            context = playwright.chromium.launch_persistent_context(
+                user_data_dir=self._profile_dir,
+                channel="chrome",
+                headless=False,
+                viewport=DEFAULT_VIEWPORT,
+                args=[
+                    "--start-maximized",
+                    f"--profile-directory={DEFAULT_PROFILE_DIRECTORY}",
+                ],
+            )
+        except BaseException as exc:
+            self._startup_error = exc
+            ready.set()
+            if playwright is not None:
+                try:
+                    playwright.stop()
+                except Exception:
+                    pass
+            return
         ready.set()
 
         try:
@@ -103,16 +128,18 @@ class BrowserSessionManager:
                 if item is _SHUTDOWN_SENTINEL:
                     break
                 func, result_box, done = item
-                page = context.new_page()
+                page = None
                 try:
+                    page = context.new_page()
                     result_box["value"] = func(page)
                 except BaseException as exc:  # noqa: BLE001 - relayed to the caller's thread
                     result_box["error"] = exc
                 finally:
-                    try:
-                        page.close()
-                    except Exception:
-                        pass
+                    if page is not None:
+                        try:
+                            page.close()
+                        except Exception:
+                            pass
                     done.set()
         finally:
             try:
@@ -133,7 +160,8 @@ class BrowserSessionManager:
             result_box: dict = {}
             done = threading.Event()
             self._call_queue.put((func, result_box, done))
-            done.wait()
+            if not done.wait(timeout=90):
+                raise RuntimeError("Naver browser task exceeded 90 seconds")
             if "error" in result_box:
                 raise result_box["error"]
             return result_box.get("value")

@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from browser_session import BrowserSessionManager
 from database import init_database
+from marketplace_browser_session import MarketplaceBrowserSessionManager
 from routers import evidence, jobs, sellers
 from selenium_session import SeleniumSessionManager
 
@@ -34,4 +35,5 @@ def shutdown_browser_sessions():
     # actually go away when the server stops, instead of relying solely on
     # atexit (which doesn't always run on every termination path).
     BrowserSessionManager.instance().shutdown()
+    MarketplaceBrowserSessionManager.instance().shutdown()
     SeleniumSessionManager.instance().shutdown()

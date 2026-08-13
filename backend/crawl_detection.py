@@ -30,6 +30,11 @@ def detect_blocked_page(
     if host == "nid.naver.com":
         return "redirected_to_naver_login"
 
+    if host.endswith("naver.com"):
+        naver_haystack = " ".join([title, content[:7000]])
+        if "보안 확인을 완료해 주세요" in naver_haystack or "ncaptcha" in naver_haystack:
+            return "naver_security_challenge"
+
     parsed_path = urlparse(final_page_url or "").path.lower()
     if host == "link.gmarket.co.kr" and "/gate/" in parsed_path:
         return "gmarket_gate_page"

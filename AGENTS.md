@@ -425,3 +425,4 @@ Before saying a task is complete:
 5. distinguish code completion from real-world platform accessibility
 
 Never claim that an anti-bot-protected marketplace is working unless it has actually been verified.
+

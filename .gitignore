@@ -1,9 +1,17 @@
+/.venv/
 backend/.venv/
 backend/.venv311/
 backend/storage/
+backend/C:*/
 backend/*.db
 backend/*.log
 backend/__pycache__/
 backend/**/*.pyc
 chrome-profile/
+chrome-profile*/
 *.xlsx
+backend/diagnostics/
+tmp/
+frontend/.next/
+frontend/out/
+frontend/node_modules/
