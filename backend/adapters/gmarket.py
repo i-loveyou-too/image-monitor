@@ -1,14 +1,12 @@
+from __future__ import annotations
+
 import os
 import time
 from datetime import datetime
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from adapters.base import CrawlArtifacts, ImageCandidate, PlatformAdapter
-from marketplace_browser_session import (
-    MarketplaceBrowserSessionManager,
-    document_responses,
-    final_document_status,
-)
+from adapters.gmarket_cdp import GmarketCdpAdapter
 from text_utils import clean_text, parse_price
 
 CLOUDFLARE_WAIT_SECONDS = 30
@@ -44,13 +42,7 @@ class GmarketAdapter(PlatformAdapter):
         return "gmarket.co.kr" in host
 
     def crawl(self, url: str, artifact_dir: str) -> CrawlArtifacts:
-        manager = MarketplaceBrowserSessionManager.instance()
-        artifacts = manager.run_task(
-            lambda page: self._crawl_on_page(page, url, artifact_dir)
-        )
-        if artifacts.status_reason == GMARKET_CLOUDFLARE_REASON:
-            manager.shutdown()
-        return artifacts
+        return GmarketCdpAdapter().crawl(url, artifact_dir)
 
     def _crawl_on_page(self, page, url: str, artifact_dir: str) -> CrawlArtifacts:
         actions: list[str] = []
@@ -159,6 +151,8 @@ class GmarketAdapter(PlatformAdapter):
         return f"https://{ITEM_HOST}/Item?{urlencode(target_query)}"
 
     def _debug(self, page, actions: list[str], **extra) -> dict:
+        from marketplace_browser_session import document_responses, final_document_status
+
         return {
             "actions": actions,
             "document_responses": document_responses(page),

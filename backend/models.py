@@ -27,7 +27,11 @@ class Seller(Base):
     source_category = Column(String, nullable=True)
     source_seller_name = Column(String, nullable=True)
     source_product_name = Column(String, nullable=True)
+    source_image_url = Column(Text, nullable=True)
+    source_detection = Column(String, nullable=True)
     source_price = Column(Integer, nullable=True)
+    upload_batch_id = Column(String, ForeignKey("upload_batches.id"), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # Extracted from the live product page DOM on each successful crawl.
     scraped_platform = Column(String, nullable=True)
@@ -44,6 +48,61 @@ class Seller(Base):
     images = relationship(
         "CollectedImage", back_populates="seller", cascade="all, delete-orphan"
     )
+    upload_batch = relationship("UploadBatch", back_populates="sellers")
+
+
+class UploadBatch(Base):
+    __tablename__ = "upload_batches"
+
+    id = Column(String, primary_key=True, default=gen_uuid)
+    original_filename = Column(String, nullable=False)
+    total_rows = Column(Integer, default=0, nullable=False)
+    valid_rows = Column(Integer, default=0, nullable=False)
+    duplicate_rows = Column(Integer, default=0, nullable=False)
+    invalid_rows = Column(Integer, default=0, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    sellers = relationship("Seller", back_populates="upload_batch")
+
+
+class CrawlBatch(Base):
+    __tablename__ = "crawl_batches"
+
+    id = Column(String, primary_key=True, default=gen_uuid)
+    status = Column(String, default="queued", nullable=False)
+    total_count = Column(Integer, default=0, nullable=False)
+    success_count = Column(Integer, default=0, nullable=False)
+    failed_count = Column(Integer, default=0, nullable=False)
+    pending_count = Column(Integer, default=0, nullable=False)
+    running_count = Column(Integer, default=0, nullable=False)
+    started_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    items = relationship(
+        "CrawlBatchItem",
+        back_populates="batch",
+        cascade="all, delete-orphan",
+        order_by="CrawlBatchItem.order_index",
+    )
+
+
+class CrawlBatchItem(Base):
+    __tablename__ = "crawl_batch_items"
+
+    id = Column(String, primary_key=True, default=gen_uuid)
+    batch_id = Column(String, ForeignKey("crawl_batches.id"), nullable=False)
+    target_id = Column(String, ForeignKey("sellers.id"), nullable=False)
+    order_index = Column(Integer, nullable=False)
+    status = Column(String, default="pending", nullable=False)
+    status_reason = Column(Text, nullable=True)
+    crawl_job_id = Column(String, ForeignKey("crawl_jobs.id"), nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+
+    batch = relationship("CrawlBatch", back_populates="items")
+    target = relationship("Seller")
+    crawl_job = relationship("CrawlJob")
 
 
 class CrawlJob(Base):

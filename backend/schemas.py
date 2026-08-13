@@ -25,7 +25,11 @@ class SellerOut(BaseModel):
     source_category: Optional[str] = None
     source_seller_name: Optional[str] = None
     source_product_name: Optional[str] = None
+    source_image_url: Optional[str] = None
+    source_detection: Optional[str] = None
     source_price: Optional[int] = None
+    upload_batch_id: Optional[str] = None
+    updated_at: Optional[datetime] = None
 
     # Extracted from the live product page DOM on the most recent successful crawl.
     scraped_platform: Optional[str] = None
@@ -43,6 +47,100 @@ class SellerOut(BaseModel):
     display_seller_name: Optional[str] = None
     display_product_name: Optional[str] = None
     display_price: Optional[int] = None
+
+    class Config:
+        from_attributes = True
+
+
+class ImportPreviewRow(BaseModel):
+    row_number: int
+    status: str
+    status_label: str
+    platform: Optional[str] = None
+    seller_name: Optional[str] = None
+    product_name: Optional[str] = None
+    product_url: Optional[str] = None
+    image_url: Optional[str] = None
+    detection: Optional[str] = None
+    price: Optional[int] = None
+    source_platform_name: Optional[str] = None
+    reason: Optional[str] = None
+
+
+class ImportPreviewSummary(BaseModel):
+    total_rows: int
+    new_rows: int
+    duplicate_rows: int
+    invalid_rows: int
+
+
+class ImportPreviewOut(BaseModel):
+    original_filename: str
+    summary: ImportPreviewSummary
+    rows: list[ImportPreviewRow]
+
+
+class ImportConfirmIn(BaseModel):
+    original_filename: str
+    rows: list[ImportPreviewRow]
+
+
+class ImportConfirmOut(BaseModel):
+    batch_id: str
+    inserted_rows: int
+    duplicate_rows: int
+    invalid_rows: int
+    sellers: list[SellerOut]
+
+
+class CrawlBatchCreate(BaseModel):
+    target_ids: list[str]
+
+
+class CrawlBatchTargetOut(BaseModel):
+    id: str
+    platform: str
+    product_url: str
+    seller_name: Optional[str] = None
+    display_platform: Optional[str] = None
+    display_seller_name: Optional[str] = None
+    display_product_name: Optional[str] = None
+
+
+class CrawlBatchItemOut(BaseModel):
+    id: str
+    batch_id: str
+    target_id: str
+    order_index: int
+    status: str
+    status_reason: Optional[str] = None
+    status_label: str
+    reason_label: Optional[str] = None
+    crawl_job_id: Optional[str] = None
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    target: Optional[CrawlBatchTargetOut] = None
+
+    class Config:
+        from_attributes = True
+
+
+class CrawlBatchOut(BaseModel):
+    id: str
+    status: str
+    status_label: str
+    total_count: int
+    success_count: int
+    failed_count: int
+    pending_count: int
+    running_count: int
+    completed_count: int
+    progress_percent: int
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    created_at: datetime
+    current_item: Optional[CrawlBatchItemOut] = None
+    items: list[CrawlBatchItemOut]
 
     class Config:
         from_attributes = True

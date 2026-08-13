@@ -1,18 +1,26 @@
-from sqlalchemy import create_engine
+import os
+
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import sessionmaker, declarative_base
 
-# MVP: SQLite로 시작. 추후 PostgreSQL로 이관 시 DATABASE_URL만 교체하면 됨.
-DATABASE_URL = "sqlite:///./image_monitor.db"
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    load_dotenv = None
 
-engine = create_engine(
-    DATABASE_URL, connect_args={"check_same_thread": False}
-)
+if load_dotenv:
+    load_dotenv()
+
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./image_monitor.db")
+
+connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+engine = create_engine(DATABASE_URL, connect_args=connect_args)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
 
 def init_database():
-    from models import CrawlJob, CollectedImage, Seller, SmartstoreSlugCache  # noqa: F401
+    from models import CrawlBatch, CrawlBatchItem, CrawlJob, CollectedImage, Seller, SmartstoreSlugCache, UploadBatch  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
     with engine.begin() as conn:
@@ -26,7 +34,11 @@ def init_database():
         _ensure_column(conn, "sellers", "source_category", "VARCHAR")
         _ensure_column(conn, "sellers", "source_seller_name", "VARCHAR")
         _ensure_column(conn, "sellers", "source_product_name", "VARCHAR")
+        _ensure_column(conn, "sellers", "source_image_url", "TEXT")
+        _ensure_column(conn, "sellers", "source_detection", "VARCHAR")
         _ensure_column(conn, "sellers", "source_price", "INTEGER")
+        _ensure_column(conn, "sellers", "upload_batch_id", "VARCHAR")
+        _ensure_column(conn, "sellers", "updated_at", "DATETIME")
         _ensure_column(conn, "sellers", "scraped_platform", "VARCHAR")
         _ensure_column(conn, "sellers", "scraped_category", "VARCHAR")
         _ensure_column(conn, "sellers", "scraped_seller_name", "VARCHAR")
@@ -48,12 +60,16 @@ def init_database():
 
 
 def _ensure_column(conn, table_name: str, column_name: str, column_type: str):
-    rows = conn.exec_driver_sql(f"PRAGMA table_info({table_name})").fetchall()
-    existing = {row[1] for row in rows}
+    if conn.dialect.name == "sqlite":
+        rows = conn.exec_driver_sql(f"PRAGMA table_info({table_name})").fetchall()
+        existing = {row[1] for row in rows}
+    else:
+        existing = {col["name"] for col in inspect(conn).get_columns(table_name)}
     if column_name in existing:
         return
+    sql_type = "TIMESTAMP" if conn.dialect.name == "postgresql" and column_type == "DATETIME" else column_type
     conn.exec_driver_sql(
-        f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_type}"
+        f"ALTER TABLE {table_name} ADD COLUMN {column_name} {sql_type}"
     )
 
 

@@ -2,6 +2,10 @@ import type {
   CollectedImageOut,
   CrawlJobOut,
   CrawlJobSummary,
+  CrawlBatchOut,
+  ImportConfirmOut,
+  ImportPreviewOut,
+  ImportPreviewRow,
   SellerCreate,
   SellerOut,
 } from "./types";
@@ -80,4 +84,53 @@ export function listJobs(): Promise<CrawlJobSummary[]> {
 
 export function getJobMetadata(id: string): Promise<Record<string, unknown>> {
   return request<Record<string, unknown>>(`/jobs/${id}/metadata`);
+}
+
+// --- /crawl-batches -----------------------------------------------------
+
+export function createCrawlBatch(targetIds: string[]): Promise<CrawlBatchOut> {
+  return request<CrawlBatchOut>("/crawl-batches", {
+    method: "POST",
+    body: JSON.stringify({ target_ids: targetIds }),
+  });
+}
+
+export function getActiveCrawlBatch(): Promise<CrawlBatchOut | null> {
+  return request<CrawlBatchOut | null>("/crawl-batches/active");
+}
+
+export function getLatestCrawlBatch(): Promise<CrawlBatchOut | null> {
+  return request<CrawlBatchOut | null>("/crawl-batches/latest");
+}
+
+export function getCrawlBatch(id: string): Promise<CrawlBatchOut> {
+  return request<CrawlBatchOut>(`/crawl-batches/${id}`);
+}
+
+export function retryFailedCrawlBatch(id: string): Promise<CrawlBatchOut> {
+  return request<CrawlBatchOut>(`/crawl-batches/${id}/retry-failed`, { method: "POST" });
+}
+
+// --- /imports -----------------------------------------------------------
+
+export async function previewImport(file: File): Promise<ImportPreviewOut> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`${API_BASE}/imports/preview`, {
+    method: "POST",
+    body: form,
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new ApiError(res.status, body || res.statusText);
+  }
+  return res.json() as Promise<ImportPreviewOut>;
+}
+
+export function confirmImport(originalFilename: string, rows: ImportPreviewRow[]): Promise<ImportConfirmOut> {
+  return request<ImportConfirmOut>("/imports/confirm", {
+    method: "POST",
+    body: JSON.stringify({ original_filename: originalFilename, rows }),
+  });
 }

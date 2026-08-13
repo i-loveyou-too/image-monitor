@@ -20,7 +20,11 @@ export interface SellerOut {
   source_category: string | null;
   source_seller_name: string | null;
   source_product_name: string | null;
+  source_image_url: string | null;
+  source_detection: string | null;
   source_price: number | null;
+  upload_batch_id: string | null;
+  updated_at: string | null;
 
   scraped_platform: string | null;
   scraped_category: string | null;
@@ -81,4 +85,83 @@ export interface CollectedImageOut {
   height: number | null;
   display_order: number | null;
   collected_at: string;
+}
+
+export interface ImportPreviewRow {
+  row_number: number;
+  status: "new" | "duplicate" | "invalid";
+  status_label: string;
+  platform: string | null;
+  seller_name: string | null;
+  product_name: string | null;
+  product_url: string | null;
+  image_url: string | null;
+  detection: string | null;
+  price: number | null;
+  source_platform_name: string | null;
+  reason: string | null;
+}
+
+export interface ImportPreviewSummary {
+  total_rows: number;
+  new_rows: number;
+  duplicate_rows: number;
+  invalid_rows: number;
+}
+
+export interface ImportPreviewOut {
+  original_filename: string;
+  summary: ImportPreviewSummary;
+  rows: ImportPreviewRow[];
+}
+
+export interface ImportConfirmOut {
+  batch_id: string;
+  inserted_rows: number;
+  duplicate_rows: number;
+  invalid_rows: number;
+  sellers: SellerOut[];
+}
+
+export interface CrawlBatchTargetOut {
+  id: string;
+  platform: string;
+  product_url: string;
+  seller_name: string | null;
+  display_platform: string | null;
+  display_seller_name: string | null;
+  display_product_name: string | null;
+}
+
+export interface CrawlBatchItemOut {
+  id: string;
+  batch_id: string;
+  target_id: string;
+  order_index: number;
+  status: "pending" | "running" | "success" | "failed";
+  status_reason: string | null;
+  status_label: string;
+  reason_label: string | null;
+  crawl_job_id: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  target: CrawlBatchTargetOut | null;
+}
+
+export interface CrawlBatchOut {
+  id: string;
+  status: "queued" | "running" | "completed" | "completed_with_errors" | "failed";
+  status_label: string;
+  total_count: number;
+  success_count: number;
+  failed_count: number;
+  pending_count: number;
+  running_count: number;
+  completed_count: number;
+  progress_percent: number;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  current_item: CrawlBatchItemOut | null;
+  items: CrawlBatchItemOut[];
 }
