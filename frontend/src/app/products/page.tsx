@@ -119,15 +119,15 @@ export default function ProductsPage() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-[22px] font-semibold text-[var(--color-foreground)]">상품 링크 목록</h1>
+    <div className="signal-page flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-3">
+        <div><p className="mb-1 font-mono text-[10px] font-semibold tracking-[0.09em] text-[var(--color-muted)]">MONITORING / INVENTORY</p><h1 className="text-[25px] font-semibold text-[var(--color-foreground)]">상품 링크</h1><p className="mt-1 text-[13px] text-[var(--color-body)]">상품별 수집 현황을 확인하고 필요할 때 다시 수집을 실행합니다.</p></div>
         <Button variant="primary" onClick={() => setRegisterOpen(true)}>
           URL 등록
         </Button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="signal-toolbar flex flex-wrap items-center gap-2">
         <Input
           placeholder="상품명, 판매자, URL 검색"
           value={search}
@@ -154,7 +154,7 @@ export default function ProductsPage() {
       </div>
 
       {error && (
-        <p className="rounded-[var(--radius-md)] border border-[var(--color-danger)] bg-[var(--color-danger-bg)] px-3 py-2 text-[13px] text-[var(--color-danger)]">
+        <p className="signal-alert rounded-[var(--radius-md)] border border-[var(--color-danger)] bg-[var(--color-danger-bg)] px-3 py-2 text-[13px] text-[var(--color-danger)]">
           {error}
         </p>
       )}
