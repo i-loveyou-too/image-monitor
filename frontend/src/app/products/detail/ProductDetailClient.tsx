@@ -124,13 +124,14 @@ export default function ProductDetailPage() {
   const metadataUrl = apiUrl(latestJob?.metadata_url);
 
   return (
-    <div className="flex flex-col gap-8">
+    <div className="signal-page flex flex-col gap-8">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
           <Link href="/products" className="text-[13px] text-[var(--color-muted)] hover:underline">
             ← 상품 링크 목록
           </Link>
-          <h1 className="text-[22px] font-semibold text-[var(--color-foreground)]">
+          <p className="font-mono text-[10px] font-semibold tracking-[0.09em] text-[var(--color-muted)]">CASE FILE / {seller.display_platform ?? seller.platform}</p>
+          <h1 className="text-[25px] font-semibold tracking-[-0.045em] text-[var(--color-foreground)]">
             {seller.display_product_name ?? "상품명 미확인"}
           </h1>
           <div className="flex items-center gap-2">
@@ -145,7 +146,7 @@ export default function ProductDetailPage() {
         </Button>
       </div>
 
-      <section className="grid grid-cols-2 gap-x-8 gap-y-3 rounded-[var(--radius-md)] border border-[var(--color-border)] p-5 sm:grid-cols-4">
+      <section className="detail-fields grid grid-cols-2 gap-x-8 gap-y-3 rounded-[var(--radius-md)] border border-[var(--color-border)] p-5 sm:grid-cols-4">
         <Field label="판매자" value={seller.display_seller_name ?? "-"} />
         <Field
           label="가격"

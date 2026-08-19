@@ -115,9 +115,11 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="flex flex-col gap-8">
-      <section>
-        <h1 className="mb-4 text-[22px] font-semibold text-[var(--color-foreground)]">대시보드</h1>
+    <div className="signal-page flex flex-col gap-8">
+      <section className="signal-section">
+        <p className="mb-1 font-mono text-[10px] font-semibold tracking-[0.09em] text-[var(--color-muted)]">OVERVIEW / LIVE DATA</p>
+        <h1 className="mb-1 text-[25px] font-semibold text-[var(--color-foreground)]">대시보드</h1>
+        <p className="mb-4 text-[13px] text-[var(--color-body)]">등록된 판매 링크와 최근 수집 결과를 한 화면에서 확인합니다.</p>
         {summary ? (
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
             <SummaryCard label="전체 등록 상품" value={summary.total} />
@@ -134,7 +136,7 @@ export default function DashboardPage() {
         )}
       </section>
 
-      <section>
+      <section className="signal-section">
         <h2 className="mb-3 text-[17px] font-semibold text-[var(--color-foreground)]">최근 수집 작업</h2>
         {jobs ? (
           jobs.length === 0 ? (
@@ -148,7 +150,7 @@ export default function DashboardPage() {
               }
             />
           ) : (
-            <ul className="flex flex-col divide-y divide-[var(--color-border)] rounded-[var(--radius-md)] border border-[var(--color-border)]">
+            <ul className="activity-list flex flex-col divide-y divide-[var(--color-border)] rounded-[var(--radius-md)] border border-[var(--color-border)]">
               {jobs.slice(0, 8).map((job) => {
                 const info = classifyJob(job.status, job.status_reason);
                 return (
@@ -175,13 +177,13 @@ export default function DashboardPage() {
         )}
       </section>
 
-      <section>
+      <section className="signal-section">
         <h2 className="mb-3 text-[17px] font-semibold text-[var(--color-foreground)]">플랫폼별 지원 상태</h2>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
           {PLATFORM_SUPPORT.map((p) => (
             <div
               key={p.id}
-              className="flex flex-col gap-1 rounded-[var(--radius-md)] border border-[var(--color-border)] px-3 py-2.5"
+              className="platform-card flex flex-col gap-1 rounded-[var(--radius-md)] border border-[var(--color-border)] px-3 py-2.5"
             >
               <div className="flex items-center justify-between">
                 <span className="text-[14px] font-medium text-[var(--color-foreground)]">{p.label}</span>
@@ -196,7 +198,7 @@ export default function DashboardPage() {
         </p>
       </section>
 
-      <section>
+      <section className="signal-section">
         <h2 className="mb-3 text-[17px] font-semibold text-[var(--color-foreground)]">최근 수집 상품 이미지</h2>
         {recentImages ? (
           recentImages.length === 0 ? (
@@ -231,7 +233,7 @@ export default function DashboardPage() {
 
 function SummaryCard({ label, value }: { label: string; value: number }) {
   return (
-    <div className="flex flex-col gap-1 rounded-[var(--radius-md)] border border-[var(--color-border)] px-4 py-3">
+    <div className="summary-card flex flex-col gap-1 rounded-[var(--radius-md)] border border-[var(--color-border)] px-4 py-3">
       <span className="text-[12px] text-[var(--color-muted)]">{label}</span>
       <span className="text-[22px] font-semibold text-[var(--color-foreground)]">{value}</span>
     </div>

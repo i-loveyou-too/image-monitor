@@ -3,7 +3,7 @@
 import { ButtonHTMLAttributes, forwardRef } from "react";
 import { cn } from "@/lib/cn";
 
-// DESIGN.md §4 Button
+// Signal Ledger: compact, clear controls with cobalt reserved for the primary operation.
 export type ButtonVariant = "primary" | "outline" | "ghost" | "danger-outline";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -13,9 +13,9 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)] border border-transparent hover:opacity-90 active:opacity-80",
+    "bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)] border border-transparent shadow-[0_3px_8px_rgba(33,93,217,0.16)] hover:opacity-90 active:scale-[0.98]",
   outline:
-    "bg-transparent text-[var(--color-foreground)] border border-[var(--color-border)] hover:bg-[var(--color-surface)]",
+    "bg-white text-[var(--color-foreground)] border border-[var(--color-border)] hover:bg-[var(--color-surface)] active:scale-[0.98]",
   ghost:
     "bg-transparent text-[var(--color-body)] border border-transparent hover:bg-[var(--color-surface)]",
   "danger-outline":
